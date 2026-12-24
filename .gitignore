@@ -1,0 +1,27 @@
+# Visual Studio and .NET
+.vs/
+bin/
+obj/
+*.user
+*.suo
+
+# Node.js
+node_modules/
+npm-debug.log*
+
+# Angular
+.angular/
+dist/
+coverage/
+out-tsc/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+
+# Windows
+Thumbs.db
