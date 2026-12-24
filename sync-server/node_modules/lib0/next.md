@@ -1,0 +1,2 @@
+- Sometimes, we want to transform positions without maintaining the position-set. Can we implement a helper utility to map a modify op with a mark through transformers without modifying the transformer state? Could we tell the transformers that a "mark" is temporary? Suggest a clean implementation hat communicates that we don't want to maintain specific marks (e.g. add mark, and immediately delete mark is also an option)
+
