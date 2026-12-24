@@ -1,48 +1,205 @@
-using Microsoft.AspNetCore.Http.HttpResults;
-using System.Text.Json.Serialization;
 
-var builder = WebApplication.CreateSlimBuilder(args);
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.IdentityModel.Tokens;
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
+using System.Text;
+using System.Net.Http.Json;
+using System.Text.Json;
 
-builder.Services.ConfigureHttpJsonOptions(options =>
+var builder = WebApplication.CreateBuilder(args);
+
+var jwtSecret =
+    builder.Configuration["JWT_SECRET"]
+    ?? throw new Exception("JWT_SECRET missing");
+
+var internalSecret =
+    builder.Configuration["INTERNAL_SECRET"]
+    ?? throw new Exception("INTERNAL_SECRET missing");
+
+var signingKey = new SymmetricSecurityKey(
+    Encoding.UTF8.GetBytes(jwtSecret));
+
+builder.Services.AddAuthentication(
+    JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        options.MapInboundClaims = false;
+
+        options.TokenValidationParameters = new()
+        {
+            ValidateIssuerSigningKey = true,
+            IssuerSigningKey = signingKey,
+
+            ValidateIssuer = true,
+            ValidIssuer = "mirro",
+
+            ValidateAudience = true,
+            ValidAudience = "mirro-client",
+
+            ValidateLifetime = true,
+            ClockSkew = TimeSpan.Zero
+        };
+    });
+
+builder.Services.AddAuthorization();
+
+builder.Services.AddCors(options =>
 {
-    options.SerializerOptions.TypeInfoResolverChain.Insert(0, AppJsonSerializerContext.Default);
+    options.AddDefaultPolicy(policy =>
+        policy.WithOrigins("http://localhost:4200")
+              .AllowAnyHeader()
+              .AllowAnyMethod());
 });
 
-// Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
-builder.Services.AddOpenApi();
+builder.Services.AddHttpClient("SyncServer", client =>
+{
+    client.BaseAddress = new Uri(
+        builder.Configuration["SYNC_API_URL"]
+        ?? "http://localhost:1235");
+
+    client.DefaultRequestHeaders.Add(
+        "X-Internal-Secret", internalSecret);
+});
 
 var app = builder.Build();
 
-if (app.Environment.IsDevelopment())
+app.UseCors();
+app.UseAuthentication();
+app.UseAuthorization();
+
+app.MapGet("/health", () => Results.Ok(new
 {
-    app.MapOpenApi();
+    status = "healthy"
+}));
+
+// Generate a signed board-specific token.
+string CreateToken(string boardId, string role)
+{
+    var claims = new[]
+    {
+        new Claim("sub", Guid.NewGuid().ToString()),
+        new Claim("board_id", boardId),
+        new Claim("role", role)
+    };
+
+    var token = new JwtSecurityToken(
+        issuer: "mirro",
+        audience: "mirro-client",
+        claims: claims,
+        expires: DateTime.UtcNow.AddHours(24),
+        signingCredentials: new SigningCredentials(
+            signingKey,
+            SecurityAlgorithms.HmacSha256));
+
+    return new JwtSecurityTokenHandler()
+        .WriteToken(token);
 }
 
-Todo[] sampleTodos =
-[
-    new(1, "Walk the dog"),
-    new(2, "Do the dishes", DateOnly.FromDateTime(DateTime.Now)),
-    new(3, "Do the laundry", DateOnly.FromDateTime(DateTime.Now.AddDays(1))),
-    new(4, "Clean the bathroom"),
-    new(5, "Clean the car", DateOnly.FromDateTime(DateTime.Now.AddDays(2)))
-];
+// Check board access and write permissions.
+bool CanAccess(
+    ClaimsPrincipal user,
+    string boardId,
+    bool write = false)
+{
+    if (user.FindFirst("board_id")?.Value != boardId)
+        return false;
 
-var todosApi = app.MapGroup("/todos");
-todosApi.MapGet("/", () => sampleTodos)
-        .WithName("GetTodos");
+    var role = user.FindFirst("role")?.Value;
 
-todosApi.MapGet("/{id}", Results<Ok<Todo>, NotFound> (int id) =>
-    sampleTodos.FirstOrDefault(a => a.Id == id) is { } todo
-        ? TypedResults.Ok(todo)
-        : TypedResults.NotFound())
-    .WithName("GetTodoById");
+    return write
+        ? role is "owner" or "editor"
+        : role is "owner" or "editor"
+            or "commenter" or "viewer";
+}
+
+// Forward the Node.js response.
+async Task<IResult> Forward(HttpResponseMessage response)
+{
+    return Results.Content(
+        await response.Content.ReadAsStringAsync(),
+        "application/json",
+        statusCode: (int)response.StatusCode);
+}
+
+// Mandatory evaluation endpoint.
+if (builder.Configuration["ENABLE_EVAL"] == "true")
+{
+    app.MapPost("/api/eval/session", () =>
+    {
+        var boardId = Guid.NewGuid().ToString();
+
+        return Results.Ok(new
+        {
+            board_id = boardId,
+            owner_token = CreateToken(boardId, "owner"),
+            editor_token = CreateToken(boardId, "editor"),
+            commenter_token = CreateToken(boardId, "commenter"),
+            viewer_token = CreateToken(boardId, "viewer")
+        });
+    });
+}
+
+// Retrieve objects.
+app.MapGet("/api/boards/{boardId}/objects",
+    async (
+        string boardId,
+        ClaimsPrincipal user,
+        IHttpClientFactory factory) =>
+    {
+        if (!CanAccess(user, boardId))
+            return Results.Forbid();
+
+        var client = factory.CreateClient("SyncServer");
+
+        var response = await client.GetAsync(
+            $"/internal/boards/{Uri.EscapeDataString(boardId)}/objects");
+
+        return await Forward(response);
+    })
+    .RequireAuthorization();
+
+// Create an object.
+app.MapPost("/api/boards/{boardId}/objects",
+    async (
+        string boardId,
+        JsonElement body,
+        ClaimsPrincipal user,
+        IHttpClientFactory factory) =>
+    {
+        if (!CanAccess(user, boardId, true))
+            return Results.Forbid();
+
+        var client = factory.CreateClient("SyncServer");
+
+        var response = await client.PostAsJsonAsync(
+            $"/internal/boards/{Uri.EscapeDataString(boardId)}/objects",
+            body);
+
+        return await Forward(response);
+    })
+    .RequireAuthorization();
+
+// Modify an object.
+app.MapPatch("/api/boards/{boardId}/objects/{id}",
+    async (
+        string boardId,
+        string id,
+        JsonElement body,
+        ClaimsPrincipal user,
+        IHttpClientFactory factory) =>
+    {
+        if (!CanAccess(user, boardId, true))
+            return Results.Forbid();
+
+        var client = factory.CreateClient("SyncServer");
+
+        var response = await client.PatchAsJsonAsync(
+            $"/internal/boards/{Uri.EscapeDataString(boardId)}/objects/{Uri.EscapeDataString(id)}",
+            body);
+
+        return await Forward(response);
+    })
+    .RequireAuthorization();
 
 app.Run();
-
-public record Todo(int Id, string? Title, DateOnly? DueBy = null, bool IsComplete = false);
-
-[JsonSerializable(typeof(Todo[]))]
-internal partial class AppJsonSerializerContext : JsonSerializerContext
-{
-
-}

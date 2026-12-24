@@ -12,6 +12,8 @@
   "type": "commonjs",
   "dependencies": {
     "@hocuspocus/server": "^3.4.4",
+    "express": "^5.3.0",
+    "jsonwebtoken": "^9.0.3",
     "yjs": "^13.6.33"
   }
 }

@@ -19,6 +19,14 @@ export interface BoardObject {
   providedIn: 'root'
 })
 export class Collaboration {
+  private params =
+    new URLSearchParams(window.location.search);
+
+  private boardId =
+    this.params.get('board') ?? 'board-1';
+
+  private token =
+    this.params.get('token') ?? '';
 
   private doc = new Y.Doc();
 
@@ -31,7 +39,10 @@ export class Collaboration {
   private provider: HocuspocusProvider;
 
   private persistence =
-    new IndexeddbPersistence('board-1', this.doc);
+    new IndexeddbPersistence(
+      'mirro-' + this.boardId,
+      this.doc
+    );
 
   status = signal('connecting');
 
@@ -48,8 +59,9 @@ export class Collaboration {
 
     this.provider = new HocuspocusProvider({
       url: 'ws://localhost:1234',
-      name: 'board-1',
+      name: this.boardId,
       document: this.doc,
+      token: this.token,
 
       onStatus: ({ status }) => {
         this.status.set(status);
@@ -57,6 +69,11 @@ export class Collaboration {
 
       onSynced: () => {
         console.log('Document synchronized');
+      },
+
+      onAuthenticationFailed: ({ reason }) => {
+        console.error('Authentication failed:', reason);
+        this.status.set('unauthorized');
       }
     });
 
