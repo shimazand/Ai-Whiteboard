@@ -1,48 +1,108 @@
-using Microsoft.AspNetCore.Http.HttpResults;
-using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.IdentityModel.Tokens;
+using System.Text;
+using Npgsql;
 
-var builder = WebApplication.CreateSlimBuilder(args);
+var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.ConfigureHttpJsonOptions(options =>
+var jwtSecret =
+    builder.Configuration["JWT_SECRET"]
+    ?? throw new Exception("JWT_SECRET missing");
+
+var internalSecret =
+    builder.Configuration["INTERNAL_SECRET"]
+    ?? throw new Exception("INTERNAL_SECRET missing");
+
+var signingKey = new SymmetricSecurityKey(
+    Encoding.UTF8.GetBytes(jwtSecret));
+
+builder.Services.AddAuthentication(
+    JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        options.MapInboundClaims = false;
+
+        options.TokenValidationParameters = new()
+        {
+            ValidateIssuerSigningKey = true,
+            IssuerSigningKey = signingKey,
+
+            ValidateIssuer = true,
+            ValidIssuer = "mirro",
+
+            ValidateAudience = true,
+            ValidAudience = "mirro-client",
+
+            ValidateLifetime = true,
+            ClockSkew = TimeSpan.Zero
+        };
+    });
+
+builder.Services.AddAuthorization();
+
+builder.Services.AddCors(options =>
 {
-    options.SerializerOptions.TypeInfoResolverChain.Insert(0, AppJsonSerializerContext.Default);
+    options.AddDefaultPolicy(policy =>
+        policy.WithOrigins(builder.Configuration["WEB_ORIGIN"] ?? "http://localhost:4200")
+              .AllowAnyHeader()
+              .AllowAnyMethod());
 });
 
-// Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
-builder.Services.AddOpenApi();
+builder.Services.AddHttpClient("SyncServer", client =>
+{
+    client.BaseAddress = new Uri(
+        builder.Configuration["SYNC_API_URL"]
+        ?? "http://localhost:1235");
 
+    client.DefaultRequestHeaders.Add(
+        "X-Internal-Secret", internalSecret);
+});
+var connectionString =
+    builder.Configuration.GetConnectionString("Mirro")
+    ?? throw new Exception(
+        "PostgreSQL connection string is missing"
+    );
+
+builder.Services.AddSingleton<NpgsqlDataSource>(
+    _ => NpgsqlDataSource.Create(connectionString)
+);
+builder.Services.AddControllers();
+builder.Services.AddSingleton(signingKey);
+builder.Services.AddSingleton<TokenService>();
+builder.Services.AddSingleton<Database>();
+builder.Services.AddScoped<CommentRepository>();
+builder.Services.AddScoped<CommentService>();
+builder.Services.AddScoped<NotificationRepository>();
+builder.Services.AddScoped<NotificationService>();
+builder.Services.AddScoped<BoardService>();
+builder.Services.AddScoped<AiJobService>();
 var app = builder.Build();
 
-if (app.Environment.IsDevelopment())
+app.UseCors();
+app.UseAuthentication();
+app.UseAuthorization();
+app.MapControllers();
+
+app.MapGet("/health", () => Results.Ok(new
 {
-    app.MapOpenApi();
-}
+    status = "healthy"
+}));
 
-Todo[] sampleTodos =
-[
-    new(1, "Walk the dog"),
-    new(2, "Do the dishes", DateOnly.FromDateTime(DateTime.Now)),
-    new(3, "Do the laundry", DateOnly.FromDateTime(DateTime.Now.AddDays(1))),
-    new(4, "Clean the bathroom"),
-    new(5, "Clean the car", DateOnly.FromDateTime(DateTime.Now.AddDays(2)))
-];
+app.MapGet("/health/db",
+    async (NpgsqlDataSource dataSource) =>
+    {
+        await using var connection =
+            await dataSource.OpenConnectionAsync();
 
-var todosApi = app.MapGroup("/todos");
-todosApi.MapGet("/", () => sampleTodos)
-        .WithName("GetTodos");
+        await using var command =
+            new NpgsqlCommand("SELECT NOW()", connection);
 
-todosApi.MapGet("/{id}", Results<Ok<Todo>, NotFound> (int id) =>
-    sampleTodos.FirstOrDefault(a => a.Id == id) is { } todo
-        ? TypedResults.Ok(todo)
-        : TypedResults.NotFound())
-    .WithName("GetTodoById");
+        var result = await command.ExecuteScalarAsync();
 
+        return Results.Ok(new
+        {
+            database = "connected",
+            time = result
+        });
+    });
 app.Run();
-
-public record Todo(int Id, string? Title, DateOnly? DueBy = null, bool IsComplete = false);
-
-[JsonSerializable(typeof(Todo[]))]
-internal partial class AppJsonSerializerContext : JsonSerializerContext
-{
-
-}

@@ -1,0 +1,200 @@
+
+:host {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  font-family: Arial, sans-serif;
+}
+
+header a { color:#394ad7; font-weight:bold; text-decoration:none; }
+
+header {
+  flex-wrap: wrap;
+  gap: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 20px;
+  border-bottom: 1px solid #ddd;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+}
+
+button {
+  padding: 9px 14px;
+  background: white;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+  button:hover {
+    background: #e0e7ff;
+  }
+
+.board {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  background-color: #f8fafc;
+  background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+  background-size: 20px 20px;
+  touch-action: none;
+  cursor: grab;
+}
+
+.canvas {
+  position: absolute;
+  transform-origin: 0 0;
+}
+
+.object {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #94a3b8;
+  box-shadow: 2px 4px 8px #00000015;
+  cursor: default;
+}
+
+.drag-handle {
+  padding: 7px;
+  font-size: 12px;
+  text-align: center;
+  cursor: move;
+  user-select: none;
+  touch-action: none;
+}
+
+textarea {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  padding: 10px;
+  box-sizing: border-box;
+  border: none;
+  background: transparent;
+  resize: none;
+  outline: none;
+  font: inherit;
+  text-align: center;
+}
+
+.ellipse {
+  border-radius: 50%;
+}
+
+.text-object {
+  background: transparent !important;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.frame {
+  background: transparent !important;
+  border: 2px dashed #64748b;
+  box-shadow: none;
+}
+
+.selected {
+  outline: 2px solid #2563eb;
+}
+
+.resize-handle {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  width: 10px;
+  height: 10px;
+  background: #2563eb;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+
+.history-panel {
+  position: fixed;
+  right: 15px;
+  top: 140px;
+  width: 280px;
+  max-height: 70vh;
+  overflow-y: auto;
+  background: white;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  padding: 16px;
+  box-shadow: 0 4px 16px #0002;
+  z-index: 100;
+}
+
+.version-item {
+  padding: 12px;
+  border-bottom: 1px solid #ddd;
+}
+
+  .version-item p {
+    font-size: 12px;
+    color: #666;
+  }
+.remote-cursor {
+  position: absolute;
+  pointer-events: none;
+  z-index: 1000;
+  display: flex;
+  align-items: flex-start;
+}
+
+.cursor-name {
+  color: white;
+  padding: 3px 7px;
+  border-radius: 4px;
+  font-size: 12px;
+  white-space: nowrap;
+  margin-top: 15px;
+}
+
+.presence {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.user-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: white;
+  font-weight: bold;
+}
+.connector-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.connector-line {
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.active-tool {
+  background: #2563eb;
+  color: white;
+}
+
+.connector-source {
+  outline: 3px dashed #16a34a;
+}

@@ -1,5 +1,175 @@
-<h1>Mirro - AI Whiteboard</h1>
+<header>
+  <a href="/">Mirro / Boards</a>
+  <app-discussions [selected]="selected()" (focus)="locate($event)" />
+  <app-tools [x]="(60 - panX()) / zoom()" [y]="(60 - panY()) / zoom()" />
 
-<p>
-  Connection status: {{ collaboration.status() }}
-</p>
+  <span>
+    {{ collaboration.status() }}
+  </span>
+
+  <div class="presence">
+    <span>
+      {{ collaboration.remoteUsers().length + 1 }}
+      online
+    </span>
+
+    @for (user of collaboration.remoteUsers(); track user.clientId) {
+      <span class="user-avatar" [style.background]="user.color" [title]="user.name">
+        {{ user.name.charAt(0).toUpperCase() }}
+      </span>
+    }
+  </div>
+</header>
+
+<div class="toolbar">
+  @if (collaboration.editable) {
+    <button (click)="toggleConnectorMode()" [class.active-tool]="connectorMode()">Connector</button>
+
+    @if (connectorMode()) {
+      <span>
+        {{ connectorSource() ? 'Select destination' : 'Select source' }}
+      </span>
+    }
+
+    <button (click)="saveVersion()">Save Version</button>
+
+    <button (click)="toggleHistory()">History</button>
+
+    <button (click)="collaboration.addObject('sticky')">Sticky</button>
+
+    <button (click)="collaboration.addObject('rect')">Rectangle</button>
+
+    <button (click)="collaboration.addObject('ellipse')">Ellipse</button>
+
+    <button (click)="collaboration.addObject('text')">Text</button>
+
+    <button (click)="collaboration.addObject('frame')">Frame</button>
+
+    <button (click)="collaboration.undo()">Undo</button>
+
+    <button (click)="collaboration.redo()">Redo</button>
+
+    <button (click)="deleteSelected()">Delete</button>
+  } @else {
+    <button (click)="toggleHistory()">History</button>
+  }
+  <button (click)="changeZoom(-0.1)">−</button>
+
+  <span>{{ (zoom() * 100).toFixed(0) }}%</span>
+
+  <button (click)="changeZoom(0.1)">+</button>
+</div>
+
+@if (showHistory()) {
+  <div class="history-panel">
+    <h3>Version History</h3>
+
+    @for (version of collaboration.versions(); track version.id) {
+      <div class="version-item">
+        <strong>{{ version.label }}</strong>
+
+        <p>{{ version.created_at }}</p>
+
+        <button [disabled]="!collaboration.editable" (click)="restoreVersion(version.id)">
+          Restore
+        </button>
+      </div>
+    } @empty {
+      <p>No saved versions</p>
+    }
+  </div>
+}
+
+<div
+  class="board"
+  (pointerdown)="startPan($event)"
+  (pointermove)="move($event); broadcastCursor($event)"
+  (pointerup)="stopDrag()"
+  (pointercancel)="stopDrag(); collaboration.clearCursor()"
+  (pointerleave)="collaboration.clearCursor()"
+>
+  <div
+    class="canvas"
+    [style.transform]="'translate(' + panX() + 'px,' + panY() + 'px) scale(' + zoom() + ')'"
+  >
+    <svg class="connector-layer">
+      <defs>
+        <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="10" refY="3.5" orient="auto">
+          <polygon points="0 0, 10 3.5, 0 7" fill="#64748b"></polygon>
+        </marker>
+      </defs>
+
+      @for (obj of collaboration.notes(); track obj.id) {
+        @if (obj.type === 'connector') {
+          @if (getConnectorLine(obj); as line) {
+            <line
+              [attr.x1]="line.x1"
+              [attr.y1]="line.y1"
+              [attr.x2]="line.x2"
+              [attr.y2]="line.y2"
+              [attr.stroke]="selected() === obj.id ? '#2563eb' : '#64748b'"
+              stroke-width="3"
+              marker-end="url(#arrowhead)"
+              class="connector-line"
+              (pointerdown)="$event.stopPropagation(); selected.set(obj.id)"
+            ></line>
+          }
+        }
+      }
+    </svg>
+
+    @for (obj of collaboration.notes(); track obj.id) {
+      @if (obj.type !== 'connector') {
+        <div
+          class="object"
+          [class.ellipse]="obj.type === 'ellipse'"
+          [class.text-object]="obj.type === 'text'"
+          [class.frame]="obj.type === 'frame'"
+          [class.selected]="selected() === obj.id"
+          [class.connector-source]="connectorSource() === obj.id"
+          [style.left.px]="obj.x"
+          [style.top.px]="obj.y"
+          [style.width.px]="obj.w"
+          [style.height.px]="obj.h"
+          [style.background-color]="obj.color"
+          (pointerdown)="selectObject($event, obj.id)"
+        >
+          <div class="drag-handle" (pointerdown)="startDrag($event, obj)">
+            {{ obj.type }}
+          </div>
+
+          <textarea
+            [readOnly]="!collaboration.editable"
+            (focus)="selected.set(obj.id)"
+            [value]="obj.text"
+            (input)="editText($event, obj.id)"
+            (pointerdown)="$event.stopPropagation()"
+          >
+          </textarea>
+
+          @if (selected() === obj.id) {
+            <div class="resize-handle" (pointerdown)="startDrag($event, obj, 'resize')"></div>
+          }
+        </div>
+      }
+    }
+    @for (user of collaboration.remoteUsers(); track user.clientId) {
+      @if (user.cursor; as cursor) {
+        <div
+          class="remote-cursor"
+          [style.left.px]="cursor.x"
+          [style.top.px]="cursor.y"
+          [style.color]="user.color"
+        >
+          <svg width="20" height="24" viewBox="0 0 20 24">
+            <path d="M0 0 L0 20 L6 14 L14 14 Z" fill="currentColor" stroke="white"></path>
+          </svg>
+
+          <span class="cursor-name" [style.background]="user.color">
+            {{ user.name }}
+          </span>
+        </div>
+      }
+    }
+  </div>
+</div>
