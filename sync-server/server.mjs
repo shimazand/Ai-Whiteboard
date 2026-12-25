@@ -16,7 +16,7 @@ await initializeDatabase();
 
 const server = new Server({
 
-    port: 1234,
+    port: Number(process.env.WS_PORT || 1234),
 
     async onAuthenticate(data) {
 
@@ -40,7 +40,7 @@ const server = new Server({
         }
 
         if (['viewer', 'commenter'].includes(claims.role)) {
-            data.connection.readOnly = true;
+            data.connectionConfig.readOnly = true;
         }
 
         return {
@@ -99,7 +99,7 @@ async function withDocument(boardId, action) {
 
             const objects = document.getMap('objects');
 
-            result = action(objects);
+            document.transact(() => { result = action(objects); });
         
         });
 
@@ -137,6 +137,9 @@ function validChanges(body) {
     if ('color' in body &&
         typeof body.color !== 'string') return false;
 
+    for (const key of ['sourceId','targetId']) {
+        if (key in body && typeof body[key] !== 'string') return false;
+    }
     return true;
 }
 
@@ -150,9 +153,14 @@ api.get('/internal/boards/:boardId/objects',
                 .map(obj => obj.toJSON())
         );
 
-        res.json(objects);
+        res.json({ objects });
     }
 );
+
+api.get('/internal/boards/:boardId/objects/:id', async (req,res) => {
+    const found = await withDocument(req.params.boardId, objects => objects.has(req.params.id));
+    res.sendStatus(found ? 204 : 404);
+});
 
 // POST object.
 api.post('/internal/boards/:boardId/objects',
@@ -189,6 +197,9 @@ api.post('/internal/boards/:boardId/objects',
                     ? '#fef08a'
                     : '#dbeafe'));
 
+            for (const key of ['sourceId','targetId']) {
+                if (key in body) obj.set(key,body[key]);
+            }
             objects.set(id, obj);
         });
 
@@ -216,7 +227,7 @@ api.patch('/internal/boards/:boardId/objects/:id',
                 if (!obj) return null;
 
                 for (const key of [
-                    'x', 'y', 'w', 'h', 'color'
+                    'x', 'y', 'w', 'h', 'color', 'sourceId', 'targetId'
                 ]) {
 
                     if (key in req.body) {
@@ -270,16 +281,16 @@ api.post(
 
             let version;
 
-            await connection.transact(async document => {
+            await connection.transact(document => {
 
-                version = await saveVersion(
+                version = saveVersion(
                     boardId,
                     document,
                     req.body.label || 'Manual version'
                 );
             });
 
-            res.status(201).json(version);
+            res.status(201).json(await version);
 
         } finally {
 
@@ -369,6 +380,6 @@ api.use((err, req, res, next) => {
     });
 });
 
-api.listen(1235, '127.0.0.1', () => {
+api.listen(Number(process.env.INTERNAL_PORT || 1235), process.env.INTERNAL_HOST || '127.0.0.1', () => {
     console.log('Internal API running on port 1235');
 });

@@ -1,10 +1,16 @@
 
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
   font-family: Arial, sans-serif;
 }
 
+header a { color:#394ad7; font-weight:bold; text-decoration:none; }
+
 header {
+  flex-wrap: wrap;
+  gap: 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -34,7 +40,7 @@ button {
 
 .board {
   position: relative;
-  height: calc(100vh - 160px);
+  flex: 1;
   overflow: hidden;
   background-color: #f8fafc;
   background-image: radial-gradient(#cbd5e1 1px, transparent 1px);

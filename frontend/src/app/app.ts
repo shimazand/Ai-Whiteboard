@@ -1,18 +1,18 @@
+import { Discussions } from './discussions';
+import { ToolsPanel } from './tools-panel';
+import { computed } from '@angular/core';
 
 import { Component, inject, signal } from '@angular/core';
-import {
-  Collaboration,
-  BoardObject
-} from './services/collaboration';
+import { Collaboration, BoardObject } from './services/collaboration';
 
 @Component({
   selector: 'app-root',
   standalone: true,
+  imports: [Discussions, ToolsPanel],
   templateUrl: './app.html',
-  styleUrl: './app.css'
+  styleUrl: './app.css',
 })
 export class App {
-
   collaboration = inject(Collaboration);
 
   selected = signal<string | null>(null);
@@ -41,13 +41,8 @@ export class App {
     startY: number;
   } | null = null;
 
-  startDrag(
-    event: PointerEvent,
-    obj: BoardObject,
-    mode: 'move' | 'resize' = 'move'
-  ) {
+  startDrag(event: PointerEvent, obj: BoardObject, mode: 'move' | 'resize' = 'move') {
     if (this.connectorMode()) {
-
       this.selectObject(event, obj.id);
 
       return;
@@ -55,6 +50,7 @@ export class App {
     event.stopPropagation();
 
     this.selected.set(obj.id);
+    if (!this.collaboration.editable) return;
 
     this.collaboration.finishAction();
 
@@ -66,70 +62,54 @@ export class App {
       y: obj.y,
       w: obj.w,
       h: obj.h,
-      mode
+      mode,
     };
 
-    (event.currentTarget as HTMLElement)
-      .setPointerCapture(event.pointerId);
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
   }
 
   startPan(event: PointerEvent) {
-
     this.selected.set(null);
 
     this.pan = {
       x: this.panX(),
       y: this.panY(),
       startX: event.clientX,
-      startY: event.clientY
+      startY: event.clientY,
     };
 
-    (event.currentTarget as HTMLElement)
-      .setPointerCapture(event.pointerId);
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
   }
 
   move(event: PointerEvent) {
-
     if (this.pan) {
+      this.panX.set(this.pan.x + event.clientX - this.pan.startX);
 
-      this.panX.set(
-        this.pan.x + event.clientX - this.pan.startX
-      );
-
-      this.panY.set(
-        this.pan.y + event.clientY - this.pan.startY
-      );
+      this.panY.set(this.pan.y + event.clientY - this.pan.startY);
 
       return;
     }
 
     if (!this.drag) return;
 
-    const dx =
-      (event.clientX - this.drag.startX) / this.zoom();
+    const dx = (event.clientX - this.drag.startX) / this.zoom();
 
-    const dy =
-      (event.clientY - this.drag.startY) / this.zoom();
+    const dy = (event.clientY - this.drag.startY) / this.zoom();
 
     if (this.drag.mode === 'move') {
-
       this.collaboration.updateObject(this.drag.id, {
         x: this.drag.x + dx,
-        y: this.drag.y + dy
+        y: this.drag.y + dy,
       });
-
     } else {
-
       this.collaboration.updateObject(this.drag.id, {
         w: Math.max(80, this.drag.w + dx),
-        h: Math.max(60, this.drag.h + dy)
+        h: Math.max(60, this.drag.h + dy),
       });
-
     }
   }
 
   stopDrag() {
-
     this.drag = null;
     this.pan = null;
 
@@ -137,17 +117,14 @@ export class App {
   }
 
   editText(event: Event, id: string) {
-
-    const value =
-      (event.target as HTMLTextAreaElement).value;
+    const value = (event.target as HTMLTextAreaElement).value;
 
     this.collaboration.updateObject(id, {
-      text: value
+      text: value,
     });
   }
 
   deleteSelected() {
-
     const id = this.selected();
 
     if (id) {
@@ -157,17 +134,13 @@ export class App {
   }
 
   changeZoom(amount: number) {
-
-    this.zoom.update(z =>
-      Math.max(0.25, Math.min(3, z + amount))
-    );
+    this.zoom.update((z) => Math.max(0.25, Math.min(3, z + amount)));
   }
 
   showHistory = signal(false);
 
   async toggleHistory() {
-
-    this.showHistory.update(value => !value);
+    this.showHistory.update((value) => !value);
 
     if (this.showHistory()) {
       await this.collaboration.loadVersions();
@@ -175,7 +148,6 @@ export class App {
   }
 
   async saveVersion() {
-
     const label = prompt('Enter version name');
 
     if (label?.trim()) {
@@ -184,42 +156,33 @@ export class App {
   }
 
   async restoreVersion(id: string) {
-
     if (confirm('Restore this version?')) {
       await this.collaboration.restoreVersion(id);
     }
   }
 
   broadcastCursor(event: PointerEvent) {
-
     const board = event.currentTarget as HTMLElement;
 
     const rect = board.getBoundingClientRect();
 
-    const x =
-      (event.clientX - rect.left - this.panX())
-      / this.zoom();
+    const x = (event.clientX - rect.left - this.panX()) / this.zoom();
 
-    const y =
-      (event.clientY - rect.top - this.panY())
-      / this.zoom();
+    const y = (event.clientY - rect.top - this.panY()) / this.zoom();
 
     this.collaboration.updateCursor(x, y);
   }
 
   toggleConnectorMode() {
-
-    this.connectorMode.update(value => !value);
+    this.connectorMode.update((value) => !value);
 
     this.connectorSource.set(null);
   }
 
   selectObject(event: PointerEvent, id: string) {
-
     event.stopPropagation();
 
     if (!this.connectorMode()) {
-
       this.selected.set(id);
       return;
     }
@@ -227,7 +190,6 @@ export class App {
     const source = this.connectorSource();
 
     if (!source) {
-
       this.connectorSource.set(id);
 
       return;
@@ -242,18 +204,18 @@ export class App {
     this.connectorMode.set(false);
   }
 
+  index = computed(() => new Map(this.collaboration.notes().map((o) => [o.id, o])));
+  locate(id: string) {
+    const obj = this.index().get(id);
+    if (!obj) return;
+    this.selected.set(id);
+    this.panX.set(innerWidth / 3 - (obj.x + obj.w / 2) * this.zoom());
+    this.panY.set(innerHeight / 3 - (obj.y + obj.h / 2) * this.zoom());
+  }
+
   getConnectorLine(connector: BoardObject) {
-
-    const objects = this.collaboration.notes();
-
-    const source = objects.find(
-      obj => obj.id === connector.sourceId
-    );
-
-    const target = objects.find(
-      obj => obj.id === connector.targetId
-    );
-
+    const source = this.index().get(connector.sourceId ?? '');
+    const target = this.index().get(connector.targetId ?? '');
     if (!source || !target) return null;
 
     const sx = source.x + source.w / 2;
@@ -267,21 +229,15 @@ export class App {
 
     if (dx === 0 && dy === 0) return null;
 
-    const sourceScale = Math.min(
-      source.w / 2 / Math.abs(dx),
-      source.h / 2 / Math.abs(dy)
-    );
+    const sourceScale = Math.min(source.w / 2 / Math.abs(dx), source.h / 2 / Math.abs(dy));
 
-    const targetScale = Math.min(
-      target.w / 2 / Math.abs(dx),
-      target.h / 2 / Math.abs(dy)
-    );
+    const targetScale = Math.min(target.w / 2 / Math.abs(dx), target.h / 2 / Math.abs(dy));
 
     return {
       x1: sx + dx * sourceScale,
       y1: sy + dy * sourceScale,
       x2: tx - dx * targetScale,
-      y2: ty - dy * targetScale
+      y2: ty - dy * targetScale,
     };
   }
 }

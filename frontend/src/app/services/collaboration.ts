@@ -1,3 +1,5 @@
+import { applyLayout, Layout } from '../layout';
+import { base, board, claims, request, socket, token } from '../session';
 
 import { Injectable, signal } from '@angular/core';
 import * as Y from 'yjs';
@@ -35,34 +37,33 @@ export interface RemoteUser {
 }
 
 @Injectable({
-  providedIn: 'root'
+  providedIn: 'root',
 })
 export class Collaboration {
-  private params =
-    new URLSearchParams(window.location.search);
+  private params = new URLSearchParams(window.location.search);
 
-  private boardId =
-    this.params.get('board') ?? 'board-1';
-
-  private token =
-    this.params.get('token') ?? '';
+  private boardId = board;
+  private token = token;
+  role = claims(token).role;
+  editable = ['owner', 'editor'].includes(this.role);
+  api(path: string, body?: object, method?: string) {
+    return request('boards/' + encodeURIComponent(board) + '/' + path, token, body, method);
+  }
 
   private doc = new Y.Doc();
 
-  private objects =
-    this.doc.getMap<Y.Map<any>>('objects');
+  private objects = this.doc.getMap<Y.Map<any>>('objects');
 
-  private undoManager =
-    new Y.UndoManager(this.objects);
+  private undoManager = new Y.UndoManager(this.objects);
 
   remoteUsers = signal<RemoteUser[]>([]);
 
   private userName =
-    this.params.get('name') ??
-    `User-${Math.floor(Math.random() * 1000)}`;
+    claims(token).name ?? this.params.get('name') ?? `User-${Math.floor(Math.random() * 1000)}`;
 
   private userColor =
-    '#' + Math.floor(Math.random() * 16777216)
+    '#' +
+    Math.floor(Math.random() * 16777216)
       .toString(16)
       .padStart(6, '0');
 
@@ -70,27 +71,33 @@ export class Collaboration {
 
   private provider: HocuspocusProvider;
 
-  private persistence =
-    new IndexeddbPersistence(
-      'mirro-' + this.boardId,
-      this.doc
-    );
+  private persistence = new IndexeddbPersistence(
+    'mirro-' + claims(token).sub + '-' + this.boardId,
+    this.doc,
+  );
 
   status = signal('connecting');
 
   notes = signal<BoardObject[]>([]);
 
   constructor() {
-
-    this.objects.observeDeep(() => {
-      this.notes.set(
-        Array.from(this.objects.values())
-          .map(obj => obj.toJSON() as BoardObject)
-      );
+    const cache = new Map<string, BoardObject>();
+    this.objects.observeDeep((events) => {
+      const changed = new Set<string>();
+      for (const event of events) {
+        if (event.path.length) changed.add(String(event.path[0]));
+        else event.changes.keys.forEach((_, key) => changed.add(key));
+      }
+      for (const id of changed) {
+        const obj = this.objects.get(id);
+        if (obj instanceof Y.Map) cache.set(id, obj.toJSON() as BoardObject);
+        else cache.delete(id);
+      }
+      this.notes.set([...cache.values()]);
     });
 
     this.provider = new HocuspocusProvider({
-      url: 'ws://localhost:1234',
+      url: socket,
       name: this.boardId,
       document: this.doc,
       token: this.token,
@@ -106,16 +113,15 @@ export class Collaboration {
       onAuthenticationFailed: ({ reason }) => {
         console.error('Authentication failed:', reason);
         this.status.set('unauthorized');
-      }
+      },
     });
 
     const awareness = this.provider.awareness;
 
     if (awareness) {
-
       awareness.setLocalStateField('user', {
         name: this.userName,
-        color: this.userColor
+        color: this.userColor,
       });
 
       awareness.on('change', () => {
@@ -124,45 +130,33 @@ export class Collaboration {
 
       this.refreshRemoteUsers();
     }
-
-    this.doc.on('update', (update: Uint8Array) => {
-      console.log('Binary update:', update);
-    });
-
   }
 
-
   private refreshRemoteUsers() {
-
     const awareness = this.provider.awareness;
 
     if (!awareness) return;
 
     const users: RemoteUser[] = [];
 
-    awareness.getStates().forEach(
-      (state, clientId) => {
+    awareness.getStates().forEach((state, clientId) => {
+      if (clientId === awareness.clientID) return;
 
-        if (clientId === awareness.clientID)
-          return;
+      if (!state['user']) return;
 
-        if (!state['user'])
-          return;
-
-        users.push({
-          clientId: clientId,
-          name: state['user'].name,
-          color: state['user'].color,
-          cursor: state['cursor'] ?? null
-        });
-      }
-    );
+      users.push({
+        clientId: clientId,
+        name: state['user'].name,
+        color: state['user'].color,
+        cursor: state['cursor'] ?? null,
+      });
+    });
 
     this.remoteUsers.set(users);
-
   } // refreshRemoteUsers ends here
 
   addObject(type: string) {
+    if (!this.editable) return;
 
     const id = crypto.randomUUID();
 
@@ -171,18 +165,14 @@ export class Collaboration {
     obj.set('id', id);
     obj.set('type', type);
 
-    obj.set('text',
-      new Y.Text(type === 'sticky' ? 'New note' : '')
-    );
+    obj.set('text', new Y.Text(type === 'sticky' ? 'New note' : ''));
 
     obj.set('x', 100 + Math.random() * 300);
     obj.set('y', 100 + Math.random() * 200);
     obj.set('w', 180);
     obj.set('h', 130);
 
-    obj.set('color',
-      type === 'sticky' ? '#fef08a' : '#dbeafe'
-    );
+    obj.set('color', type === 'sticky' ? '#fef08a' : '#dbeafe');
 
     this.undoManager.stopCapturing();
 
@@ -192,6 +182,7 @@ export class Collaboration {
   }
 
   addConnector(sourceId: string, targetId: string) {
+    if (!this.editable) return;
 
     if (sourceId === targetId) return;
 
@@ -200,8 +191,7 @@ export class Collaboration {
 
     if (!source || !target) return;
 
-    if (source.get('type') === 'connector' ||
-      target.get('type') === 'connector') {
+    if (source.get('type') === 'connector' || target.get('type') === 'connector') {
       return;
     }
 
@@ -230,37 +220,27 @@ export class Collaboration {
     this.undoManager.stopCapturing();
   }
 
-  updateObject(
-    id: string,
-    changes: Partial<BoardObject>
-  ) {
+  updateObject(id: string, changes: Partial<BoardObject>) {
+    if (!this.editable) return;
 
     const obj = this.objects.get(id);
 
     if (!obj) return;
 
     this.doc.transact(() => {
-
       Object.entries(changes).forEach(([key, value]) => {
-
         if (key === 'id') return;
 
         if (key === 'text') {
-
           const existing = obj.get('text');
           const next = String(value);
 
           if (existing instanceof Y.Text) {
-
             const old = existing.toString();
 
             let start = 0;
 
-            while (
-              start < old.length &&
-              start < next.length &&
-              old[start] === next[start]
-            ) {
+            while (start < old.length && start < next.length && old[start] === next[start]) {
               start++;
             }
 
@@ -269,8 +249,7 @@ export class Collaboration {
             while (
               end < old.length - start &&
               end < next.length - start &&
-              old[old.length - 1 - end] ===
-              next[next.length - 1 - end]
+              old[old.length - 1 - end] === next[next.length - 1 - end]
             ) {
               end++;
             }
@@ -281,50 +260,43 @@ export class Collaboration {
               existing.delete(start, count);
             }
 
-            const inserted =
-              next.slice(start, next.length - end);
+            const inserted = next.slice(start, next.length - end);
 
             if (inserted.length > 0) {
               existing.insert(start, inserted);
             }
-
           } else {
             obj.set('text', new Y.Text(next));
           }
-
         } else {
           obj.set(key, value);
         }
-
       });
-
     });
   }
 
   deleteObject(id: string) {
+    if (!this.editable) return;
 
     this.undoManager.stopCapturing();
 
     this.doc.transact(() => {
-
       this.objects.forEach((obj, key) => {
-
         if (obj.get('type') === 'connector') {
-
-          if (
-            obj.get('sourceId') === id ||
-            obj.get('targetId') === id
-          ) {
+          if (obj.get('sourceId') === id || obj.get('targetId') === id) {
             this.objects.delete(key);
           }
         }
       });
 
       this.objects.delete(id);
-
     });
 
     this.undoManager.stopCapturing();
+  }
+
+  layout(result: Layout, x: number, y: number) {
+    if (this.editable) applyLayout(this.objects, this.undoManager, result, x, y);
   }
 
   finishAction() {
@@ -332,87 +304,71 @@ export class Collaboration {
   }
 
   undo() {
+    if (!this.editable) return;
     this.undoManager.undo();
   }
 
   redo() {
+    if (!this.editable) return;
     this.undoManager.redo();
   }
   versions = signal<BoardVersion[]>([]);
 
   private get versionUrl() {
-    return `http://localhost:5000/api/boards/${this.boardId}/versions`;
+    return `${base}/api/boards/${this.boardId}/versions`;
   }
 
   private get apiHeaders() {
     return {
-      'Authorization': `Bearer ${this.token}`,
-      'Content-Type': 'application/json'
+      Authorization: `Bearer ${this.token}`,
+      'Content-Type': 'application/json',
     };
   }
 
   async loadVersions() {
-
     const response = await fetch(this.versionUrl, {
-      headers: this.apiHeaders
+      headers: this.apiHeaders,
     });
 
-    if (!response.ok)
-      throw new Error('Unable to load versions');
+    if (!response.ok) throw new Error('Unable to load versions');
 
     this.versions.set(await response.json());
   }
 
   async createVersion(label: string) {
-
     const response = await fetch(this.versionUrl, {
       method: 'POST',
       headers: this.apiHeaders,
-      body: JSON.stringify({ label })
+      body: JSON.stringify({ label }),
     });
 
-    if (!response.ok)
-      throw new Error('Unable to save version');
+    if (!response.ok) throw new Error('Unable to save version');
 
     await this.loadVersions();
-}
+  }
 
-updateCursor(x: number, y: number) {
+  updateCursor(x: number, y: number) {
+    const now = Date.now();
 
-  const now = Date.now();
+    if (now - this.lastCursorUpdate < 50) return;
 
-  if (now - this.lastCursorUpdate < 50)
-    return;
+    this.lastCursorUpdate = now;
 
-  this.lastCursorUpdate = now;
+    this.provider.awareness?.setLocalStateField('cursor', { x, y });
+  }
 
-  this.provider.awareness?.setLocalStateField(
-    'cursor',
-    { x, y }
-  );
-}
+  clearCursor() {
+    this.provider.awareness?.setLocalStateField('cursor', null);
 
-clearCursor() {
-
-  this.provider.awareness?.setLocalStateField(
-    'cursor',
-    null
-  );
-
-  this.lastCursorUpdate = 0;
-}
+    this.lastCursorUpdate = 0;
+  }
 
   async restoreVersion(id: string) {
+    const response = await fetch(`${this.versionUrl}/${id}/restore`, {
+      method: 'POST',
+      headers: this.apiHeaders,
+    });
 
-    const response = await fetch(
-      `${this.versionUrl}/${id}/restore`,
-      {
-        method: 'POST',
-        headers: this.apiHeaders
-      }
-    );
-
-    if (!response.ok)
-      throw new Error('Unable to restore version');
+    if (!response.ok) throw new Error('Unable to restore version');
   }
 }

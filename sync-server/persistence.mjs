@@ -175,6 +175,17 @@ export function compactDocument(boardId) {
 
             await client.query('BEGIN');
 
+            // Direct REST connections trigger store hooks even on reads.
+            // Skip decoding the snapshot until a batch is ready.
+            const pending = await client.query(
+                'SELECT 1 FROM board_updates WHERE board_id=$1 LIMIT 1 OFFSET 99',
+                [boardId]
+            );
+            if (!pending.rowCount) {
+                await client.query('COMMIT');
+                return;
+            }
+
             const existing = await client.query(
                 `SELECT snapshot
                  FROM board_snapshots

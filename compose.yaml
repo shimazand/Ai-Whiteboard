@@ -1,0 +1,70 @@
+x-pg: &pg
+  PGHOST: db
+  PGDATABASE: mirro
+  PGUSER: postgres
+  PGPASSWORD: ${PGPASSWORD:?set PGPASSWORD}
+x-sync: &sync
+  JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+  INTERNAL_SECRET: ${INTERNAL_SECRET:?set INTERNAL_SECRET}
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: mirro
+      POSTGRES_PASSWORD: ${PGPASSWORD}
+    volumes:
+      - data:/var/lib/postgresql/data
+      - ./schema.sql:/docker-entrypoint-initdb.d/01.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -h 127.0.0.1 -U postgres -d mirro"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+  sync:
+    build: {context: ., dockerfile: sync-server/Dockerfile}
+    restart: unless-stopped
+    depends_on:
+      db: {condition: service_healthy}
+    environment:
+      <<: [*pg, *sync]
+      INTERNAL_HOST: 0.0.0.0
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:1235/internal').then(r=>process.exit(r.status===401?0:1))"]
+      interval: 10s
+      timeout: 4s
+      retries: 6
+  worker:
+    build: {context: ., dockerfile: sync-server/Dockerfile}
+    restart: unless-stopped
+    command: ["node","worker.mjs"]
+    depends_on:
+      db: {condition: service_healthy}
+    environment:
+      <<: *pg
+      AI_URL: ${AI_URL:-}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_KEY: ${AI_KEY:-}
+  api:
+    build: {context: ., dockerfile: "Ai Whiteboard/Dockerfile"}
+    restart: unless-stopped
+    depends_on:
+      sync: {condition: service_healthy}
+    environment:
+      <<: *sync
+      ConnectionStrings__Mirro: Host=db;Database=mirro;Username=postgres;Password=${PGPASSWORD}
+      ENABLE_EVAL: "${ENABLE_EVAL:-false}"
+      SYNC_API_URL: http://sync:1235
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:8080}
+  web:
+    build: {context: ., dockerfile: frontend/Dockerfile}
+    restart: unless-stopped
+    ports: ["8080:80"]
+    depends_on: [api,sync]
+    healthcheck:
+      test: ["CMD","wget","-q","-O","-","http://127.0.0.1/health/db"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+volumes:
+  data:
