@@ -5,9 +5,40 @@
   <span>
     {{ collaboration.status() }}
   </span>
+
+  <div class="presence">
+
+    <span>
+      {{ collaboration.remoteUsers().length + 1 }}
+      online
+    </span>
+
+    @for (
+    user of collaboration.remoteUsers();
+    track user.clientId
+    ) {
+
+    <span class="user-avatar"
+          [style.background]="user.color"
+          [title]="user.name">
+
+      {{ user.name.charAt(0).toUpperCase() }}
+
+    </span>
+    }
+
+  </div>
 </header>
 
 <div class="toolbar">
+
+  <button (click)="saveVersion()">
+    Save Version
+  </button>
+
+  <button (click)="toggleHistory()">
+    History
+  </button>
 
   <button (click)="collaboration.addObject('sticky')">
     Sticky
@@ -43,11 +74,41 @@
 
 </div>
 
+@if (showHistory()) {
+
+<div class="history-panel">
+
+  <h3>Version History</h3>
+
+  @for (
+  version of collaboration.versions();
+  track version.id
+  ) {
+
+  <div class="version-item">
+
+    <strong>{{ version.label }}</strong>
+
+    <p>{{ version.created_at }}</p>
+
+    <button (click)="restoreVersion(version.id)">
+      Restore
+    </button>
+
+  </div>
+  } @empty {
+  <p>No saved versions</p>
+  }
+
+</div>
+}
+
 <div class="board"
      (pointerdown)="startPan($event)"
-     (pointermove)="move($event)"
+     (pointermove)="move($event); broadcastCursor($event)"
      (pointerup)="stopDrag()"
-     (pointercancel)="stopDrag()">
+     (pointercancel)="stopDrag(); collaboration.clearCursor()"
+     (pointerleave)="collaboration.clearCursor()">
 
   <div class="canvas"
        [style.transform]="
@@ -92,6 +153,39 @@
 
     </div>
 
+    }
+
+    @for (
+    user of collaboration.remoteUsers();
+    track user.clientId
+    ) {
+
+    @if (user.cursor; as cursor) {
+
+    <div class="remote-cursor"
+         [style.left.px]="cursor.x"
+         [style.top.px]="cursor.y"
+         [style.color]="user.color">
+
+      <svg width="20" height="24"
+           viewBox="0 0 20 24">
+
+        <path d="M0 0 L0 20 L6 14 L14 14 Z"
+              fill="currentColor"
+              stroke="white">
+        </path>
+
+      </svg>
+
+      <span class="cursor-name"
+            [style.background]="user.color">
+
+        {{ user.name }}
+
+      </span>
+
+    </div>
+    }
     }
 
   </div>

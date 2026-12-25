@@ -4,7 +4,7 @@ import * as Y from 'yjs';
 import express from 'express';
 import jwt from 'jsonwebtoken';
 import { randomUUID } from 'node:crypto';
-
+import {initializeDatabase,loadDocument,saveUpdate,compactDocument,saveVersion,getVersions,getVersion} from './persistence.mjs';
 const jwtSecret = process.env.JWT_SECRET;
 const internalSecret = process.env.INTERNAL_SECRET;
 
@@ -12,8 +12,7 @@ if (!jwtSecret || !internalSecret) {
     throw new Error('Missing server secrets');
 }
 
-// Temporary in-memory snapshot storage.
-const snapshots = new Map();
+await initializeDatabase();
 
 const server = new Server({
 
@@ -52,29 +51,19 @@ const server = new Server({
 
     async onLoadDocument({ documentName, document }) {
 
-        const snapshot = snapshots.get(documentName);
-
-        if (snapshot) {
-            Y.applyUpdate(document, snapshot);
-        }
+        await loadDocument(documentName, document);
     },
 
-    async onChange({ documentName, document }) {
+    async onChange({ documentName, update }) {
 
-        snapshots.set(
-            documentName,
-            Y.encodeStateAsUpdate(document)
-        );
+        await saveUpdate(documentName, update);
 
-        console.log('Document changed:', documentName);
+        console.log('Saved update:', documentName);
     },
 
-    async onStoreDocument({ documentName, document }) {
+    async onStoreDocument({ documentName }) {
 
-        snapshots.set(
-            documentName,
-            Y.encodeStateAsUpdate(document)
-        );
+        await compactDocument(documentName);
     }
 });
 
@@ -111,11 +100,7 @@ async function withDocument(boardId, action) {
             const objects = document.getMap('objects');
 
             result = action(objects);
-
-            snapshots.set(
-                boardId,
-                Y.encodeStateAsUpdate(document)
-            );
+        
         });
 
         return result;
@@ -269,6 +254,109 @@ api.patch('/internal/boards/:boardId/objects/:id',
         }
 
         res.json(result);
+    }
+);
+
+api.post(
+    '/internal/boards/:boardId/versions',
+    async (req, res) => {
+
+        const { boardId } = req.params;
+
+        const connection = await server.hocuspocus
+            .openDirectConnection(boardId);
+
+        try {
+
+            let version;
+
+            await connection.transact(async document => {
+
+                version = await saveVersion(
+                    boardId,
+                    document,
+                    req.body.label || 'Manual version'
+                );
+            });
+
+            res.status(201).json(version);
+
+        } finally {
+
+            await connection.disconnect();
+        }
+    }
+);
+
+api.get(
+    '/internal/boards/:boardId/versions',
+    async (req, res) => {
+
+        const versions = await getVersions(
+            req.params.boardId
+        );
+
+        res.json(versions);
+    }
+);
+
+api.post(
+    '/internal/boards/:boardId/versions/:versionId/restore',
+    async (req, res) => {
+
+        const { boardId, versionId } = req.params;
+
+        const snapshot = await getVersion(
+            boardId,
+            versionId
+        );
+
+        if (!snapshot) {
+            return res.status(404).json({
+                error: 'Version not found'
+            });
+        }
+
+        const historicalDoc = new Y.Doc();
+
+        try {
+
+            Y.applyUpdate(historicalDoc, snapshot);
+
+            const historicalObjects = historicalDoc
+                .getMap('objects')
+                .toJSON();
+
+            await withDocument(boardId, objects => {
+
+                objects.clear();
+
+                for (const [id, value] of
+                    Object.entries(historicalObjects)) {
+
+                    const object = new Y.Map();
+
+                    for (const [key, field] of
+                        Object.entries(value)) {
+
+                        object.set(
+                            key,
+                            key === 'text'
+                                ? new Y.Text(String(field))
+                                : field
+                        );
+                    }
+
+                    objects.set(id, object);
+                }
+            });
+
+            res.json({ restored: true });
+
+        } finally {
+
+            historicalDoc.destroy();
+        }
     }
 );
 

@@ -156,4 +156,48 @@ export class App {
       Math.max(0.25, Math.min(3, z + amount))
     );
   }
+
+  showHistory = signal(false);
+
+  async toggleHistory() {
+
+    this.showHistory.update(value => !value);
+
+    if (this.showHistory()) {
+      await this.collaboration.loadVersions();
+    }
+  }
+
+  async saveVersion() {
+
+    const label = prompt('Enter version name');
+
+    if (label?.trim()) {
+      await this.collaboration.createVersion(label);
+    }
+  }
+
+  async restoreVersion(id: string) {
+
+    if (confirm('Restore this version?')) {
+      await this.collaboration.restoreVersion(id);
+    }
+  }
+
+  broadcastCursor(event: PointerEvent) {
+
+    const board = event.currentTarget as HTMLElement;
+
+    const rect = board.getBoundingClientRect();
+
+    const x =
+      (event.clientX - rect.left - this.panX())
+      / this.zoom();
+
+    const y =
+      (event.clientY - rect.top - this.panY())
+      / this.zoom();
+
+    this.collaboration.updateCursor(x, y);
+  }
 }

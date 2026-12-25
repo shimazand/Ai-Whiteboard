@@ -111,3 +111,61 @@ textarea {
   cursor: nwse-resize;
   touch-action: none;
 }
+
+.history-panel {
+  position: fixed;
+  right: 15px;
+  top: 140px;
+  width: 280px;
+  max-height: 70vh;
+  overflow-y: auto;
+  background: white;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  padding: 16px;
+  box-shadow: 0 4px 16px #0002;
+  z-index: 100;
+}
+
+.version-item {
+  padding: 12px;
+  border-bottom: 1px solid #ddd;
+}
+
+  .version-item p {
+    font-size: 12px;
+    color: #666;
+  }
+.remote-cursor {
+  position: absolute;
+  pointer-events: none;
+  z-index: 1000;
+  display: flex;
+  align-items: flex-start;
+}
+
+.cursor-name {
+  color: white;
+  padding: 3px 7px;
+  border-radius: 4px;
+  font-size: 12px;
+  white-space: nowrap;
+  margin-top: 15px;
+}
+
+.presence {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.user-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: white;
+  font-weight: bold;
+}

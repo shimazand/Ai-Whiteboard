@@ -202,4 +202,66 @@ app.MapPatch("/api/boards/{boardId}/objects/{id}",
     })
     .RequireAuthorization();
 
+app.MapPost("/api/boards/{boardId}/versions",
+    async (
+        string boardId,
+        JsonElement body,
+        ClaimsPrincipal user,
+        IHttpClientFactory factory) =>
+    {
+        if (!CanAccess(user, boardId, true))
+            return Results.Forbid();
+
+        var client = factory.CreateClient("SyncServer");
+
+        var response = await client.PostAsJsonAsync(
+            $"/internal/boards/{boardId}/versions",
+            body
+        );
+
+        return await Forward(response);
+
+    }).RequireAuthorization();
+
+app.MapGet("/api/boards/{boardId}/versions",
+    async (
+        string boardId,
+        ClaimsPrincipal user,
+        IHttpClientFactory factory) =>
+    {
+        if (!CanAccess(user, boardId, false))
+            return Results.Forbid();
+
+        var client = factory.CreateClient("SyncServer");
+
+        var response = await client.GetAsync(
+            $"/internal/boards/{boardId}/versions"
+        );
+
+        return await Forward(response);
+
+    }).RequireAuthorization();
+
+app.MapPost(
+    "/api/boards/{boardId}/versions/{versionId}/restore",
+    async (
+        string boardId,
+        long versionId,
+        ClaimsPrincipal user,
+        IHttpClientFactory factory) =>
+    {
+        if (!CanAccess(user, boardId, true))
+            return Results.Forbid();
+
+        var client = factory.CreateClient("SyncServer");
+
+        var response = await client.PostAsync(
+            $"/internal/boards/{boardId}/versions/{versionId}/restore",
+            null
+        );
+
+        return await Forward(response);
+
+    }).RequireAuthorization();
+
 app.Run();

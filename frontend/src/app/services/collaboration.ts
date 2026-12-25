@@ -15,6 +15,22 @@ export interface BoardObject {
   color: string;
 }
 
+export interface BoardVersion {
+  id: string;
+  label: string;
+  created_at: string;
+}
+
+export interface RemoteUser {
+  clientId: number;
+  name: string;
+  color: string;
+  cursor: {
+    x: number;
+    y: number;
+  } | null;
+}
+
 @Injectable({
   providedIn: 'root'
 })
@@ -35,6 +51,19 @@ export class Collaboration {
 
   private undoManager =
     new Y.UndoManager(this.objects);
+
+  remoteUsers = signal<RemoteUser[]>([]);
+
+  private userName =
+    this.params.get('name') ??
+    `User-${Math.floor(Math.random() * 1000)}`;
+
+  private userColor =
+    '#' + Math.floor(Math.random() * 16777216)
+      .toString(16)
+      .padStart(6, '0');
+
+  private lastCursorUpdate = 0;
 
   private provider: HocuspocusProvider;
 
@@ -77,10 +106,58 @@ export class Collaboration {
       }
     });
 
+    const awareness = this.provider.awareness;
+
+    if (awareness) {
+
+      awareness.setLocalStateField('user', {
+        name: this.userName,
+        color: this.userColor
+      });
+
+      awareness.on('change', () => {
+        this.refreshRemoteUsers();
+      });
+
+      this.refreshRemoteUsers();
+    }
+
     this.doc.on('update', (update: Uint8Array) => {
       console.log('Binary update:', update);
     });
+
   }
+
+
+  private refreshRemoteUsers() {
+
+    const awareness = this.provider.awareness;
+
+    if (!awareness) return;
+
+    const users: RemoteUser[] = [];
+
+    awareness.getStates().forEach(
+      (state, clientId) => {
+
+        if (clientId === awareness.clientID)
+          return;
+
+        if (!state['user'])
+          return;
+
+        users.push({
+          clientId: clientId,
+          name: state['user'].name,
+          color: state['user'].color,
+          cursor: state['cursor'] ?? null
+        });
+      }
+    );
+
+    this.remoteUsers.set(users);
+
+  } // refreshRemoteUsers ends here
 
   addObject(type: string) {
 
@@ -198,5 +275,82 @@ export class Collaboration {
 
   redo() {
     this.undoManager.redo();
+  }
+  versions = signal<BoardVersion[]>([]);
+
+  private get versionUrl() {
+    return `http://localhost:5000/api/boards/${this.boardId}/versions`;
+  }
+
+  private get apiHeaders() {
+    return {
+      'Authorization': `Bearer ${this.token}`,
+      'Content-Type': 'application/json'
+    };
+  }
+
+  async loadVersions() {
+
+    const response = await fetch(this.versionUrl, {
+      headers: this.apiHeaders
+    });
+
+    if (!response.ok)
+      throw new Error('Unable to load versions');
+
+    this.versions.set(await response.json());
+  }
+
+  async createVersion(label: string) {
+
+    const response = await fetch(this.versionUrl, {
+      method: 'POST',
+      headers: this.apiHeaders,
+      body: JSON.stringify({ label })
+    });
+
+    if (!response.ok)
+      throw new Error('Unable to save version');
+
+    await this.loadVersions();
+}
+
+updateCursor(x: number, y: number) {
+
+  const now = Date.now();
+
+  if (now - this.lastCursorUpdate < 50)
+    return;
+
+  this.lastCursorUpdate = now;
+
+  this.provider.awareness?.setLocalStateField(
+    'cursor',
+    { x, y }
+  );
+}
+
+clearCursor() {
+
+  this.provider.awareness?.setLocalStateField(
+    'cursor',
+    null
+  );
+
+  this.lastCursorUpdate = 0;
+}
+
+  async restoreVersion(id: string) {
+
+    const response = await fetch(
+      `${this.versionUrl}/${id}/restore`,
+      {
+        method: 'POST',
+        headers: this.apiHeaders
+      }
+    );
+
+    if (!response.ok)
+      throw new Error('Unable to restore version');
   }
 }
