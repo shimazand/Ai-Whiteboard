@@ -32,6 +32,23 @@
 
 <div class="toolbar">
 
+  <button (click)="toggleConnectorMode()"
+          [class.active-tool]="connectorMode()">
+
+    Connector
+
+  </button>
+
+  @if (connectorMode()) {
+  <span>
+    {{
+ connectorSource()
+            ? 'Select destination'
+            : 'Select source'
+    }}
+  </span>
+  }
+
   <button (click)="saveVersion()">
     Save Version
   </button>
@@ -115,38 +132,86 @@
          'translate(' + panX() + 'px,' +
          panY() + 'px) scale(' + zoom() + ')'
        ">
+    <svg class="connector-layer">
+
+      <defs>
+        <marker id="arrowhead"
+                markerWidth="10"
+                markerHeight="7"
+                refX="10"
+                refY="3.5"
+                orient="auto">
+
+          <polygon points="0 0, 10 3.5, 0 7"
+                   fill="#64748b">
+          </polygon>
+
+        </marker>
+      </defs>
+
+      @for (obj of collaboration.notes(); track obj.id) {
+
+      @if (obj.type === 'connector') {
+
+      @if (getConnectorLine(obj); as line) {
+
+      <line [attr.x1]="line.x1"
+            [attr.y1]="line.y1"
+            [attr.x2]="line.x2"
+            [attr.y2]="line.y2"
+            [attr.stroke]="
+            selected() === obj.id
+              ? '#2563eb'
+              : '#64748b'
+          "
+            stroke-width="3"
+            marker-end="url(#arrowhead)"
+            class="connector-line"
+            (pointerdown)="
+            $event.stopPropagation();
+            selected.set(obj.id)
+          ">
+      </line>
+
+      }
+      }
+      }
+
+    </svg>
 
     @for (obj of collaboration.notes(); track obj.id) {
+
+    @if (obj.type !== 'connector') {
 
     <div class="object"
          [class.ellipse]="obj.type === 'ellipse'"
          [class.text-object]="obj.type === 'text'"
          [class.frame]="obj.type === 'frame'"
          [class.selected]="selected() === obj.id"
+         [class.connector-source]="connectorSource() === obj.id"
          [style.left.px]="obj.x"
          [style.top.px]="obj.y"
          [style.width.px]="obj.w"
          [style.height.px]="obj.h"
          [style.background-color]="obj.color"
-         (pointerdown)="$event.stopPropagation();
-                          selected.set(obj.id)">
+         (pointerdown)="selectObject($event, obj.id)">
 
       <div class="drag-handle"
            (pointerdown)="startDrag($event, obj)">
+
         {{ obj.type }}
+
       </div>
 
       <textarea [value]="obj.text"
                 (input)="editText($event, obj.id)"
                 (pointerdown)="$event.stopPropagation()">
-        </textarea>
+      </textarea>
 
       @if (selected() === obj.id) {
 
       <div class="resize-handle"
-           (pointerdown)="
-                 startDrag($event, obj, 'resize')
-               ">
+           (pointerdown)="startDrag($event, obj, 'resize')">
       </div>
 
       }
@@ -155,6 +220,7 @@
 
     }
 
+    }
     @for (
     user of collaboration.remoteUsers();
     track user.clientId

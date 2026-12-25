@@ -13,6 +13,9 @@ export interface BoardObject {
   w: number;
   h: number;
   color: string;
+
+  sourceId?: string;
+  targetId?: string;
 }
 
 export interface BoardVersion {
@@ -188,6 +191,45 @@ export class Collaboration {
     this.undoManager.stopCapturing();
   }
 
+  addConnector(sourceId: string, targetId: string) {
+
+    if (sourceId === targetId) return;
+
+    const source = this.objects.get(sourceId);
+    const target = this.objects.get(targetId);
+
+    if (!source || !target) return;
+
+    if (source.get('type') === 'connector' ||
+      target.get('type') === 'connector') {
+      return;
+    }
+
+    const id = crypto.randomUUID();
+
+    const connector = new Y.Map<any>();
+
+    connector.set('id', id);
+    connector.set('type', 'connector');
+
+    connector.set('sourceId', sourceId);
+    connector.set('targetId', targetId);
+
+    connector.set('x', 0);
+    connector.set('y', 0);
+    connector.set('w', 1);
+    connector.set('h', 1);
+
+    connector.set('text', new Y.Text(''));
+    connector.set('color', '#64748b');
+
+    this.undoManager.stopCapturing();
+
+    this.objects.set(id, connector);
+
+    this.undoManager.stopCapturing();
+  }
+
   updateObject(
     id: string,
     changes: Partial<BoardObject>
@@ -260,8 +302,28 @@ export class Collaboration {
   }
 
   deleteObject(id: string) {
+
     this.undoManager.stopCapturing();
-    this.objects.delete(id);
+
+    this.doc.transact(() => {
+
+      this.objects.forEach((obj, key) => {
+
+        if (obj.get('type') === 'connector') {
+
+          if (
+            obj.get('sourceId') === id ||
+            obj.get('targetId') === id
+          ) {
+            this.objects.delete(key);
+          }
+        }
+      });
+
+      this.objects.delete(id);
+
+    });
+
     this.undoManager.stopCapturing();
   }
 

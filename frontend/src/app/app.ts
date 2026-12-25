@@ -16,7 +16,8 @@ export class App {
   collaboration = inject(Collaboration);
 
   selected = signal<string | null>(null);
-
+  connectorMode = signal(false);
+  connectorSource = signal<string | null>(null);
   zoom = signal(1);
 
   panX = signal(0);
@@ -45,7 +46,12 @@ export class App {
     obj: BoardObject,
     mode: 'move' | 'resize' = 'move'
   ) {
+    if (this.connectorMode()) {
 
+      this.selectObject(event, obj.id);
+
+      return;
+    }
     event.stopPropagation();
 
     this.selected.set(obj.id);
@@ -199,5 +205,83 @@ export class App {
       / this.zoom();
 
     this.collaboration.updateCursor(x, y);
+  }
+
+  toggleConnectorMode() {
+
+    this.connectorMode.update(value => !value);
+
+    this.connectorSource.set(null);
+  }
+
+  selectObject(event: PointerEvent, id: string) {
+
+    event.stopPropagation();
+
+    if (!this.connectorMode()) {
+
+      this.selected.set(id);
+      return;
+    }
+
+    const source = this.connectorSource();
+
+    if (!source) {
+
+      this.connectorSource.set(id);
+
+      return;
+    }
+
+    if (source === id) return;
+
+    this.collaboration.addConnector(source, id);
+
+    this.connectorSource.set(null);
+
+    this.connectorMode.set(false);
+  }
+
+  getConnectorLine(connector: BoardObject) {
+
+    const objects = this.collaboration.notes();
+
+    const source = objects.find(
+      obj => obj.id === connector.sourceId
+    );
+
+    const target = objects.find(
+      obj => obj.id === connector.targetId
+    );
+
+    if (!source || !target) return null;
+
+    const sx = source.x + source.w / 2;
+    const sy = source.y + source.h / 2;
+
+    const tx = target.x + target.w / 2;
+    const ty = target.y + target.h / 2;
+
+    const dx = tx - sx;
+    const dy = ty - sy;
+
+    if (dx === 0 && dy === 0) return null;
+
+    const sourceScale = Math.min(
+      source.w / 2 / Math.abs(dx),
+      source.h / 2 / Math.abs(dy)
+    );
+
+    const targetScale = Math.min(
+      target.w / 2 / Math.abs(dx),
+      target.h / 2 / Math.abs(dy)
+    );
+
+    return {
+      x1: sx + dx * sourceScale,
+      y1: sy + dy * sourceScale,
+      x2: tx - dx * targetScale,
+      y2: ty - dy * targetScale
+    };
   }
 }

@@ -169,3 +169,26 @@ textarea {
   color: white;
   font-weight: bold;
 }
+.connector-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.connector-line {
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.active-tool {
+  background: #2563eb;
+  color: white;
+}
+
+.connector-source {
+  outline: 3px dashed #16a34a;
+}

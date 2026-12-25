@@ -6,6 +6,7 @@ using System.Security.Claims;
 using System.Text;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Npgsql;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -61,7 +62,15 @@ builder.Services.AddHttpClient("SyncServer", client =>
     client.DefaultRequestHeaders.Add(
         "X-Internal-Secret", internalSecret);
 });
+var connectionString =
+    builder.Configuration.GetConnectionString("Mirro")
+    ?? throw new Exception(
+        "PostgreSQL connection string is missing"
+    );
 
+builder.Services.AddSingleton<NpgsqlDataSource>(
+    _ => NpgsqlDataSource.Create(connectionString)
+);
 var app = builder.Build();
 
 app.UseCors();
@@ -94,6 +103,16 @@ string CreateToken(string boardId, string role)
 
     return new JwtSecurityTokenHandler()
         .WriteToken(token);
+}
+
+bool CanComment(ClaimsPrincipal user, string boardId)
+{
+    if (!CanAccess(user, boardId, false))
+        return false;
+
+    var role = user.FindFirst("role")?.Value;
+
+    return role is "owner" or "editor" or "commenter";
 }
 
 // Check board access and write permissions.
@@ -264,4 +283,205 @@ app.MapPost(
 
     }).RequireAuthorization();
 
+app.MapGet("/health/db",
+    async (NpgsqlDataSource dataSource) =>
+    {
+        await using var connection =
+            await dataSource.OpenConnectionAsync();
+
+        await using var command =
+            new NpgsqlCommand("SELECT NOW()", connection);
+
+        var result = await command.ExecuteScalarAsync();
+
+        return Results.Ok(new
+        {
+            database = "connected",
+            time = result
+        });
+    });
+app.MapGet(
+    "/api/boards/{boardId}/comments",
+    async (
+        string boardId,
+        ClaimsPrincipal user,
+        NpgsqlDataSource dataSource
+    ) =>
+    {
+        if (!CanAccess(user, boardId, false))
+            return Results.Forbid();
+
+        await using var connection =
+            await dataSource.OpenConnectionAsync();
+
+        await using var command = new NpgsqlCommand(
+            """
+        SELECT id, object_id, user_id, user_name,
+               body, parent_id, resolved, created_at
+        FROM board_comments
+        WHERE board_id = @boardId
+        ORDER BY created_at
+        """,
+            connection
+        );
+
+        command.Parameters.AddWithValue("boardId", boardId);
+
+        await using var reader =
+            await command.ExecuteReaderAsync();
+
+        var comments = new List<object>();
+
+        while (await reader.ReadAsync())
+        {
+            comments.Add(new
+            {
+                id = reader.GetGuid(0),
+                object_id = reader.GetString(1),
+                user_id = reader.GetString(2),
+                user_name = reader.GetString(3),
+                body = reader.GetString(4),
+
+                parent_id = reader.IsDBNull(5)
+                    ? (Guid?)null
+                    : reader.GetGuid(5),
+
+                resolved = reader.GetBoolean(6),
+                created_at = reader.GetDateTime(7)
+            });
+        }
+
+        return Results.Ok(comments);
+
+    }).RequireAuthorization();
+app.MapPost(
+    "/api/boards/{boardId}/comments",
+    async (
+        string boardId,
+        JsonElement body,
+        ClaimsPrincipal user,
+        NpgsqlDataSource dataSource,
+        IHttpClientFactory factory
+    ) =>
+    {
+        if (!CanComment(user, boardId))
+            return Results.Forbid();
+
+        if (!body.TryGetProperty("object_id", out var objectProp)
+            || objectProp.ValueKind != JsonValueKind.String
+            || !body.TryGetProperty("body", out var bodyProp)
+            || bodyProp.ValueKind != JsonValueKind.String)
+        {
+            return Results.BadRequest("Invalid comment");
+        }
+
+        var objectId = objectProp.GetString();
+        var comment = bodyProp.GetString()?.Trim();
+
+        if (string.IsNullOrWhiteSpace(objectId) ||
+            string.IsNullOrWhiteSpace(comment) ||
+            comment.Length > 5000)
+        {
+            return Results.BadRequest("Invalid comment");
+        }
+
+        var userId = user.FindFirst("sub")?.Value;
+
+        if (userId is null)
+            return Results.Unauthorized();
+
+        var userName =
+            user.FindFirst("name")?.Value
+            ?? user.FindFirst("role")?.Value
+            ?? "User";
+
+        // Verify that the object exists in this board.
+
+        var client = factory.CreateClient("SyncServer");
+
+        var response = await client.GetAsync(
+            $"/internal/boards/{Uri.EscapeDataString(boardId)}/objects"
+        );
+
+        if (!response.IsSuccessStatusCode)
+            return Results.StatusCode(502);
+
+        var objects =
+            await response.Content.ReadFromJsonAsync<JsonElement>();
+
+        var objectExists = objects.EnumerateArray().Any(obj =>
+            obj.TryGetProperty("id", out var id)
+            && id.GetString() == objectId
+        );
+
+        if (!objectExists)
+            return Results.NotFound("Object not found");
+
+        await using var connection =
+            await dataSource.OpenConnectionAsync();
+
+        await using var command = new NpgsqlCommand(
+            """
+        INSERT INTO board_comments
+        (board_id, object_id, user_id, user_name, body)
+
+        VALUES
+        (@boardId, @objectId, @userId, @userName, @body)
+
+        RETURNING id
+        """,
+            connection
+        );
+
+        command.Parameters.AddWithValue("boardId", boardId);
+        command.Parameters.AddWithValue("objectId", objectId);
+        command.Parameters.AddWithValue("userId", userId);
+        command.Parameters.AddWithValue("userName", userName);
+        command.Parameters.AddWithValue("body", comment);
+
+        var id = await command.ExecuteScalarAsync();
+
+        return Results.Ok(new { id });
+
+    }).RequireAuthorization();
+app.MapPatch(
+    "/api/boards/{boardId}/comments/{commentId:guid}/resolve",
+    async (
+        string boardId,
+        Guid commentId,
+        ClaimsPrincipal user,
+        NpgsqlDataSource dataSource
+    ) =>
+    {
+        if (!CanAccess(user, boardId, true))
+            return Results.Forbid();
+
+        await using var connection =
+            await dataSource.OpenConnectionAsync();
+
+        await using var command = new NpgsqlCommand(
+            """
+        UPDATE board_comments
+        SET resolved = NOT resolved
+        WHERE id = @commentId
+          AND board_id = @boardId
+        RETURNING resolved
+        """,
+            connection
+        );
+
+        command.Parameters.AddWithValue("boardId", boardId);
+        command.Parameters.AddWithValue("commentId", commentId);
+
+        var result = await command.ExecuteScalarAsync();
+
+        if (result is null)
+            return Results.NotFound();
+
+        return Results.Ok(new
+        {
+            resolved = result
+        });
+
+    }).RequireAuthorization();
 app.Run();
